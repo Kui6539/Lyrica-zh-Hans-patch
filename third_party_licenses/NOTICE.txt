@@ -1,0 +1,6 @@
+This patcher uses UnityPy 1.25.3 and its runtime dependencies to read and
+rewrite Unity asset bundles. The original license texts supplied by the
+installed packages are included in this directory.
+
+The executable was packaged with PyInstaller 6.22.3 under its documented
+bootloader exception. See PyInstaller-COPYING.txt.

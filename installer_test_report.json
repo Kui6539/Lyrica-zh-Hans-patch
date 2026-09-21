@@ -1,0 +1,14 @@
+{
+  "passed": [
+    "clean_install",
+    "repeat_install",
+    "restore_both_original_hashes",
+    "upgrade_from_v1_0",
+    "unknown_version_install_and_restore_refused",
+    "second_file_failure_rolls_back_first"
+  ],
+  "finalHashes": {
+    "Lyrica_Data\\data.unity3d": "063d4a1538d3a3ab6ed7a670f93edbfbf646008bb74ae1fa8ec07506499e1201",
+    "GameAssembly.dll": "4f7d645c1ed1e8e10b47c8a2c84deff436af2758f02cf95d3538d6b290105dc8"
+  }
+}
