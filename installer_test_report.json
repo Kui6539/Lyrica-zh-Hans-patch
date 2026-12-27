@@ -1,14 +1,68 @@
 {
+  "patchVersion": "1.2.1",
+  "target": "Windows Steam",
+  "audit": {
+    "version": "1.2.3",
+    "build": "1013",
+    "objects": 5428,
+    "unchangedBinaryStreams": [
+      "globalgamemanagers.assets.resS",
+      "resources.assets.resS",
+      "sharedassets0.assets.resS"
+    ],
+    "changes": {
+      "strings.zh-Hans": {
+        "object": [
+          "resources.assets",
+          823,
+          "TextAsset"
+        ],
+        "entries": 1131,
+        "edited": 705
+      },
+      "tips.zh-Hans": {
+        "object": [
+          "resources.assets",
+          814,
+          "TextAsset"
+        ],
+        "entries": 505,
+        "edited": 183
+      }
+    }
+  },
   "passed": [
-    "clean_install",
+    "original_detected",
+    "running_guard",
+    "install_1013_exe",
+    "preserve_build_1006_backups_and_receipt",
+    "receipt",
     "repeat_install",
-    "restore_both_original_hashes",
-    "upgrade_from_v1_0",
-    "unknown_version_install_and_restore_refused",
-    "second_file_failure_rolls_back_first"
+    "verify_package_against_original",
+    "missing_backup_refused",
+    "damaged_backup_refused",
+    "rollback_after_receipt_failure",
+    "restore_byte_identical",
+    "repeat_restore",
+    "refuse_unknown_data.unity3d",
+    "refuse_unknown_GameAssembly.dll",
+    "refuse_unknown_BUILD_INFO.txt",
+    "no_stage_and_no_dll_changes",
+    "v1.2_missing_backup_refused",
+    "v1.2_restore",
+    "reject_duplicate_key",
+    "reject_unescaped_comma",
+    "reject_blank",
+    "local_v1.2_to_v1.2.1_source",
+    "local_v1.2_to_v1.2.1_exe",
+    "two_zh_Hans_text_objects_only",
+    "key_order_placeholders_and_newlines",
+    "original_dll_signature_valid"
   ],
-  "finalHashes": {
-    "Lyrica_Data\\data.unity3d": "063d4a1538d3a3ab6ed7a670f93edbfbf646008bb74ae1fa8ec07506499e1201",
-    "GameAssembly.dll": "4f7d645c1ed1e8e10b47c8a2c84deff436af2758f02cf95d3538d6b290105dc8"
+  "scope": "Installer, rollback and asset checks. No exhaustive UI, editing, rendering or export tests.",
+  "sha256": {
+    "originalBundle": "d56b53aa78d3ed13b08d885a37b0329d9275e79ff65b89665c425010f6565cc6",
+    "patchedBundle": "b4ee1ce9f0983cf381f1d0a99381b76c58091d2e2ed83c55a3d43589b1e4058d",
+    "unmodifiedDll": "20f272d66afa4151eef3e5800f151aa449b03209e39e742380c676ff03457b34"
   }
 }
