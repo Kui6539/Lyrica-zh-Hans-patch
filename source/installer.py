@@ -12,21 +12,30 @@ import time
 import tempfile
 from pathlib import Path
 
+from captions import ORIGINAL_METADATA_SHA, localize_metadata
+from layouts import localize_layouts
+
 
 PATCH_NAME = "Lyrica 简体中文补丁"
-PATCH_VERSION = "1.2.1"
+PATCH_VERSION = "1.3"
 GAME_VERSION = "1.2.3"
 GAME_BUILD = "1013"
 ORIGINAL_SHA256 = "d56b53aa78d3ed13b08d885a37b0329d9275e79ff65b89665c425010f6565cc6"
-PATCHED_BUNDLE_SHA = "b4ee1ce9f0983cf381f1d0a99381b76c58091d2e2ed83c55a3d43589b1e4058d"
+PATCHED_METADATA_SHA = "bc623e0f693a7bbefb9cd07f828ac9812489011f2c9a9e9e7c37db338c201cae"
+PATCHED_BUNDLE_SHA = "613129277edb3e866ac1f10baa9eedeac630c88db066b836a88bfd840035d1d3"
+V121_BUNDLE_SHA = "b4ee1ce9f0983cf381f1d0a99381b76c58091d2e2ed83c55a3d43589b1e4058d"
 PREVIOUS_BUNDLE_SHA = "0c09599250ed41133a7c0792aef11681261e3c88d690faea920a42b98cfaef71"
 ORIGINAL_DLL_SHA = "20f272d66afa4151eef3e5800f151aa449b03209e39e742380c676ff03457b34"
 HASHES = {
     "original": ORIGINAL_SHA256,
     "previous": PREVIOUS_BUNDLE_SHA,
+    "v121": V121_BUNDLE_SHA,
     "patched": PATCHED_BUNDLE_SHA,
 }
 BUNDLE_RELATIVE = Path("Lyrica_Data") / "data.unity3d"
+METADATA_RELATIVE = Path("Lyrica_Data/il2cpp_data/Metadata/global-metadata.dat")
+ORIGINALS = {BUNDLE_RELATIVE: ORIGINAL_SHA256, METADATA_RELATIVE: ORIGINAL_METADATA_SHA}
+PATCHED = {BUNDLE_RELATIVE: PATCHED_BUNDLE_SHA, METADATA_RELATIVE: PATCHED_METADATA_SHA}
 BACKUP_SUFFIX = f".zhpatch.{GAME_BUILD}.backup"
 MANIFEST_NAME = "Lyrica_zh-Hans_patch.json"
 TARGETS = {
@@ -115,6 +124,7 @@ def patch_bundle(source: Path, output: Path, expected: dict[str, str]) -> None:
     missing = expected.keys() - found
     if missing:
         raise RuntimeError(f"未找到语言资源：{', '.join(sorted(missing))}")
+    localize_layouts(env)
     output.write_bytes(env.file.save(packer="original"))
 
 
@@ -132,19 +142,41 @@ def get_state(game_dir: Path, *, verbose: bool = True) -> str:
     valid = (fields.get("product") == "Lyrica" and fields.get("version") == GAME_VERSION
              and fields.get("buildNumber") == GAME_BUILD and dll_hash == ORIGINAL_DLL_SHA)
     state = next((key for key, value in HASHES.items() if valid and value == digest), "unknown")
+    metadata = game_dir / METADATA_RELATIVE
+    md_hash = sha256(metadata) if metadata.is_file() else "missing"
+    if md_hash != (PATCHED_METADATA_SHA if state == "patched" else ORIGINAL_METADATA_SHA):
+        state = "unknown"
     if verbose:
+        print(f"global-metadata.dat  SHA-256={md_hash}")
         print(f"检测到 Lyrica {fields.get('version', '?')} (build {fields.get('buildNumber', '?')})")
         print(f"GameAssembly.dll（仅核对） SHA-256={dll_hash}")
         print(f"data.unity3d  SHA-256={digest}")
         print({"original": "当前为原版，支持安装。",
                "previous": "已安装本地版 v1.2，可直接升级或还原。",
+               "v121": "已安装 v1.2.1，可直接升级或还原。",
                "patched": f"已安装简体中文补丁 v{PATCH_VERSION}。",
                "unknown": "版本或文件不匹配。请勿用其他版本的备份覆盖当前文件。"}[state])
-        if state in ("previous", "patched"):
-            backup = bundle.with_name(bundle.name + BACKUP_SUFFIX)
-            if not backup.is_file() or sha256(backup) != ORIGINAL_SHA256:
-                print("警告：原版备份缺失或损坏。请先通过 Steam 验证文件完整性。")
+        if state != "unknown":
+            try:
+                check_backups(game_dir, state)
+            except RuntimeError as exc:
+                print(f"警告：{exc}")
     return state
+
+
+def backup_for(path: Path) -> Path:
+    return path.with_name(path.name + BACKUP_SUFFIX)
+
+
+def check_backups(root: Path, state: str) -> None:
+    for rel, digest in ORIGINALS.items():
+        backup = backup_for(root / rel)
+        required = state == "patched" or (rel == BUNDLE_RELATIVE and state != "original")
+        if backup.exists():
+            if not backup.is_file() or sha256(backup) != digest:
+                raise RuntimeError(f"原版备份校验失败，请检查 {backup}")
+        elif required:
+            raise RuntimeError(f"原版备份缺失，请先通过 Steam 验证文件完整性。缺少 {backup}")
 
 
 def archive_manifest(game_dir: Path, old: bytes | None) -> None:
@@ -168,87 +200,102 @@ def archive_manifest(game_dir: Path, old: bytes | None) -> None:
         raise RuntimeError("旧安装记录备份校验失败。")
 
 
-def write_backup(bundle: Path, backup: Path, stage: Path) -> None:
-    temp = stage / "original"
-    shutil.copy2(bundle, temp)
-    if sha256(temp) != ORIGINAL_SHA256:
-        raise RuntimeError("原版备份校验失败。")
-    # Windows rename never overwrites an existing file, even if another installer raced us.
-    temp.rename(backup)
-
-
 def change_files(game_dir: Path, restore: bool) -> None:
     if game_running():
         raise RuntimeError("请先退出所有 Lyrica 窗口。")
     state = get_state(game_dir)
     if state == "unknown":
-        raise RuntimeError(f"仅支持 {GAME_VERSION} build {GAME_BUILD} 的原版或本补丁，未修改任何文件。")
-    bundle = game_dir / BUNDLE_RELATIVE
-    backup = bundle.with_name(bundle.name + BACKUP_SUFFIX)
-    if backup.exists() and sha256(backup) != ORIGINAL_SHA256:
-        raise RuntimeError(f"备份校验失败，未修改文件。请检查 {backup}")
-    if state in ("patched", "previous") and not backup.is_file():
-        raise RuntimeError("缺少本版本的原版备份，请通过 Steam 验证文件完整性。")
+        raise RuntimeError(f"仅支持 {GAME_VERSION} build {GAME_BUILD} 的原版或本补丁。")
+    check_backups(game_dir, state)
     if state == ("original" if restore else "patched"):
         print("已经是目标状态，无需重复操作。")
         return
+    current = {BUNDLE_RELATIVE: HASHES[state],
+               METADATA_RELATIVE: PATCHED_METADATA_SHA if state == "patched" else ORIGINAL_METADATA_SHA}
+    targets = ORIGINALS if restore else PATCHED
     manifest = game_dir / MANIFEST_NAME
     old = manifest.read_bytes() if manifest.exists() else None
     stage = Path(tempfile.mkdtemp(prefix=".lyrica-zhpatch-", dir=game_dir))
-    rollback = stage / "rollback"
-    output = stage / "new"
+    changes = []
+    replaced = []
     preserve = False
     try:
-        print("正在还原原版资源…" if restore else "正在生成简体中文资源，请稍候…", flush=True)
-        if restore:
-            shutil.copy2(backup, output)
-        else:
-            # Rebuild from the pristine 1013 bundle, including upgrades from the local v1.2.
-            source = bundle if state == "original" else backup
-            patch_bundle(source, output, translation_texts())
-        expected = ORIGINAL_SHA256 if restore else PATCHED_BUNDLE_SHA
-        if sha256(output) != expected:
-            raise RuntimeError("生成文件校验失败，原文件未替换。")
-        if not backup.exists():
-            if state != "original":
-                raise RuntimeError("原版备份已移除。")
-            write_backup(bundle, backup, stage)
-        if sha256(backup) != ORIGINAL_SHA256:
-            raise RuntimeError("原版备份校验失败。")
-        shutil.copy2(bundle, rollback)
-        if sha256(rollback) != HASHES[state]:
-            raise RuntimeError("回滚副本校验失败。")
+        print("正在还原原版资源…" if restore else "正在生成汉化资源，请稍候…", flush=True)
+        for rel, digest in targets.items():
+            if current[rel] == digest:
+                continue
+            dest = game_dir / rel
+            backup = backup_for(dest)
+            source = dest if current[rel] == ORIGINALS[rel] else backup
+            output = stage / ("new-" + rel.name)
+            rollback = stage / ("previous-" + rel.name)
+            if sha256(source) != ORIGINALS[rel]:
+                raise RuntimeError(f"原始文件校验失败：{source}")
+            if restore:
+                shutil.copy2(source, output)
+            elif rel == BUNDLE_RELATIVE:
+                patch_bundle(source, output, translation_texts())
+            else:
+                output.write_bytes(localize_metadata(source.read_bytes()))
+            if sha256(output) != digest:
+                raise RuntimeError(f"生成文件校验失败：{rel}")
+            shutil.copy2(dest, rollback)
+            if sha256(rollback) != current[rel]:
+                raise RuntimeError(f"回滚副本校验失败：{rel}")
+            if not backup.exists():
+                if current[rel] != ORIGINALS[rel]:
+                    raise RuntimeError(f"备份已移除：{backup}")
+                fresh = stage / ("backup-" + rel.name)
+                shutil.copy2(rollback, fresh)
+                if sha256(fresh) != ORIGINALS[rel]:
+                    raise RuntimeError(f"原版副本校验失败：{rel}")
+                # Atomic creation without overwriting any concurrent backup.
+                if os.name == "nt":
+                    fresh.rename(backup)
+                else:
+                    os.link(fresh, backup)
+            changes.append((dest, output, rollback))
         if not restore:
             receipt = {
                 "patch": PATCH_NAME, "patchVersion": PATCH_VERSION, "gameVersion": GAME_VERSION,
                 "gameBuild": GAME_BUILD, "installedAt": time.strftime("%Y-%m-%d %H:%M:%S"),
-                "files": {str(BUNDLE_RELATIVE): {"originalSha256": ORIGINAL_SHA256,
-                          "patchedSha256": PATCHED_BUNDLE_SHA, "backup": str(backup.relative_to(game_dir))}},
+                "files": {str(rel): {"originalSha256": ORIGINALS[rel], "patchedSha256": sha,
+                                    "backup": str(backup_for(rel))} for rel, sha in PATCHED.items()},
             }
             (stage / "manifest").write_text(json.dumps(receipt, ensure_ascii=False, indent=2), encoding="utf-8")
         if (manifest.read_bytes() if manifest.exists() else None) != old:
             raise RuntimeError("安装记录已变化，停止操作。")
         archive_manifest(game_dir, old)
+        check_backups(game_dir, state if restore else "patched")
         if get_state(game_dir, verbose=False) != state or game_running():
             raise RuntimeError("程序已启动或文件有变化，已停止。")
-        os.replace(output, bundle)
         try:
+            for dest, output, rollback in changes:
+                os.replace(output, dest)
+                replaced.append((dest, rollback))
+            if get_state(game_dir, verbose=False) != ("original" if restore else "patched"):
+                raise RuntimeError("替换后文件校验失败。")
             if restore:
                 manifest.unlink(missing_ok=True)
             else:
                 os.replace(stage / "manifest", manifest)
-        except Exception:
-            try:
-                os.replace(rollback, bundle)
-            except Exception as exc:
+        except BaseException as exc:
+            errors = []
+            for dest, rollback in reversed(replaced):
+                try:
+                    os.replace(rollback, dest)
+                except OSError as error:
+                    errors.append(str(error))
+            if errors:
                 preserve = True
-                raise RuntimeError(f"自动回滚失败，请保留恢复目录 {stage}。原因：{exc}") from exc
+                raise RuntimeError(f"回滚失败，请保留恢复目录 {stage}。原因：{errors}") from exc
             raise
     finally:
         if not preserve:
             shutil.rmtree(stage)
-    print("已恢复本版本的官方资源，原版备份已保留。" if restore else
-          f"安装完成。启动后请选择简体中文。原版备份位于 {backup}")
+    print("已恢复原版，原始备份已保留。" if restore else
+          "安装完成。启动后请选择简体中文。两份原版备份均保留在对应文件旁。")
+
 
 
 def install(game_dir: Path) -> None:
@@ -316,7 +363,7 @@ def main() -> int:
     args = parser.parse_args()
     interactive = not (args.install or args.uninstall or args.check)
     print(f"{PATCH_NAME} v{PATCH_VERSION}  |  适用于 {GAME_VERSION} (build {GAME_BUILD})")
-    print("仅更改简体中文界面与提示。保留原厂 DLL，部分特效名称仍为英文。")
+    print("补丁会修改两份数据文件，保留原厂 DLL。共用的标题和特效名称在其他语言下也会显示中文。")
     print("=" * 66)
     try:
         game_dir = resolve_game_dir(args.game_dir, interactive)
@@ -328,12 +375,7 @@ def main() -> int:
             state = get_state(game_dir)
             if state == "unknown":
                 return 1
-            backup = game_dir / (str(BUNDLE_RELATIVE) + BACKUP_SUFFIX)
-            if backup.exists() and sha256(backup) != ORIGINAL_SHA256:
-                print("本构建的原版备份损坏，已停止。", file=sys.stderr)
-                return 1
-            if state != "original" and not backup.is_file():
-                return 1
+            check_backups(game_dir, state)
         else:
             interactive_menu(game_dir)
         return 0
